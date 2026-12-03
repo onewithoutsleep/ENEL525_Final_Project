@@ -187,21 +187,33 @@ def add_garch_predictions(daily, min_train=252, refit_every=21):
 # low
 # open
 # close
-def create_daily_dataset(data, save_data=False):
+def create_daily_dataset(data, save_data=False, use_saved_garch=True):
 
     daily_dfs = []
 
+    output_dir = Path("data/calcs")
+    output_path = output_dir / "daily_dataset.csv"
+
+    # Load previously calculated GARCH predictions
+    saved_garch = None
+
+    if use_saved_garch and output_path.exists():
+        saved_data = pd.read_csv(output_path)
+        saved_garch = saved_data[
+            ["date", "ticker", "garch_pred_rv_5d"]
+        ].copy()
+
+        saved_garch["date"] = pd.to_datetime(saved_garch["date"])
+
     for ticker, df in data.items():
 
-        # Prepare historical prices
         stock = df.copy()
         stock["Date"] = pd.to_datetime(stock["Date"])
         stock = stock.sort_values("Date").reset_index(drop=True)
+
         for col in ["Open", "High", "Low", "Close"]:
-            stock[col] = pd.to_numeric(
-                stock[col], errors="coerce"
-            )
-        
+            stock[col] = pd.to_numeric(stock[col], errors="coerce")
+
         open_price = stock["Open"]
         high = stock["High"]
         low = stock["Low"]
@@ -209,7 +221,8 @@ def create_daily_dataset(data, save_data=False):
 
         # Daily log returns
         returns = np.log(close / close.shift(1))
-        # Future 5-day realized volatility (prediction target)
+
+        # Future 5-day realized volatility
         future_variance = sum(
             returns.shift(-i) ** 2
             for i in range(1, 6)
@@ -217,55 +230,73 @@ def create_daily_dataset(data, save_data=False):
 
         target_rv_5d = np.sqrt(future_variance)
 
-        # Generate features and target
         daily = pd.DataFrame({
             "date": stock["Date"],
             "ticker": ticker,
 
-             # Historical returns (percentage returns)
             "return_1d": close.pct_change(1),
             "return_5d": close.pct_change(5),
             "return_21d": close.pct_change(21),
             "return_63d": close.pct_change(63),
             "return_252d": close.pct_change(252),
 
-            # Historical volatility (rolling standard deviation)
             "vol_5d": returns.rolling(5).std(),
             "vol_21d": returns.rolling(21).std(),
             "vol_63d": returns.rolling(63).std(),
             "vol_252d": returns.rolling(252).std(),
 
-            # Daily OHLC prices
             "high": high,
             "low": low,
             "open": open_price,
             "close": close,
 
-            # target value
             "target_rv_5d": target_rv_5d,
+
+            "21d_ave_pred_rv_5d": returns.rolling(21).std(),
         })
 
         daily_dfs.append(daily)
 
     daily = pd.concat(daily_dfs, ignore_index=True)
 
-    # Add GARCH five-day volatility baseline
-    daily = add_garch_predictions(daily)
+    # Add GARCH predictions
+    if saved_garch is not None:
 
-    # Remove rows with missing or infinite values
+        daily = daily.merge(
+            saved_garch,
+            on=["date", "ticker"],
+            how="left"
+        )
+
+        # Calculate GARCH only for missing predictions
+        if daily["garch_pred_rv_5d"].isna().any():
+
+            print("Calculating missing GARCH predictions...")
+
+            daily = daily.drop(
+                columns=["garch_pred_rv_5d"]
+            )
+
+            daily = add_garch_predictions(daily)
+
+        else:
+            print("Using saved GARCH predictions. Skipping GARCH calculation.")
+
+    else:
+        print("No saved GARCH predictions found. Calculating GARCH...")
+
+        daily = add_garch_predictions(daily)
+
+    # Clean data
     daily = daily.replace([np.inf, -np.inf], np.nan)
     daily = daily.dropna().reset_index(drop=True)
 
-    # Sort by date and ticker
     daily = daily.sort_values(
         ["date", "ticker"]
     ).reset_index(drop=True)
 
-    # Remove rows with missing features or target
-    daily = daily.dropna().reset_index(drop=True)
     if save_data:
-        output_dir = Path("data/calcs")
         output_dir.mkdir(parents=True, exist_ok=True)
-        daily.to_csv(output_dir / "daily_dataset.csv", index=False)
+        daily.to_csv(output_path, index=False)
 
     return daily
