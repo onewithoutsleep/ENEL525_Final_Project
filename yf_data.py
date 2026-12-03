@@ -88,6 +88,7 @@ def calc_weekly_volatilities_simple(data):
         stock_df = stock_df.set_index("Date")
 
         close = pd.to_numeric(stock_df["Close"], errors="coerce")
+        close = close.where(close > 0)  # Filter out non-positive values
 
         # Calculate daily log returns
         daily_returns = np.log(close / close.shift(1))
@@ -96,18 +97,18 @@ def calc_weekly_volatilities_simple(data):
         squared_returns = daily_returns ** 2
 
         # Sum squared returns within each Friday-ending week
-        weekly_variance = squared_returns.resample("W-FRI").sum(min_count=1)
+        next_5d_variance = squared_returns.rolling(window=5).sum().shift(-5)  # Shift to align with the last day of the week
 
         # Weekly realized volatility
-        weekly_volatility = np.sqrt(weekly_variance)
+        next_5d_volatility = np.sqrt(next_5d_variance)  
 
         # Create output DataFrame
         vol_df = pd.DataFrame({
-            "Week_End": weekly_volatility.index,
-            "Volatility": weekly_volatility.values
+            "Date": stock_df.index,
+            "Next_5d_Volatility": next_5d_volatility
         })
 
-        vol_df = vol_df.dropna()
+        vol_df = vol_df.dropna().reset_index(drop=True)
 
         # Save
         path = output_dir / f"{stock}_volatility.csv"
@@ -115,6 +116,6 @@ def calc_weekly_volatilities_simple(data):
 
         volatility_data[stock] = vol_df
 
-        print(f"Calculated {stock} volatility: {len(vol_df)} weeks")
+        print(f"Calculated {stock} volatility: {len(vol_df)} daily target rows")
 
     return volatility_data
