@@ -1,11 +1,14 @@
-from alpaca_data import get_5min_data
+#from alpaca_data import get_5min_data
 import numpy as np
 import pandas as pd
 from yf_data import get_10y_data, calc_weekly_volatilities_simple
 
 def main():
+
+    tickers = input("Enter ticker symbols (e.g. SPY, AAPL, MSFT): ")
+    tickers = tickers.upper().replace(",", " ").split()
     print("Downloading...")
-    data = get_10y_data(["SPY"])
+    data = get_10y_data(tickers)
     print("Data Downloaded")
     calc_weekly_volatilities_simple(data)
     print("done")
