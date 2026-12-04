@@ -128,7 +128,7 @@ def add_garch_predictions(daily, min_train=252, refit_every=21):
             else:
                 # Update today's conditional variance using
                 # yesterday's observed return
-                previous_return = returns.iloc[i]
+                previous_return = returns.iloc[i - 1]
 
                 if pd.isna(previous_return):
                     continue
