@@ -187,23 +187,20 @@ def add_garch_predictions(daily, min_train=252, refit_every=21):
 # low
 # open
 # close
-def create_daily_dataset(data, save_data=False, use_saved_garch=True):
+def create_daily_dataset(data, save_data=False, use_saved=False):
 
     daily_dfs = []
 
     output_dir = Path("data/calcs")
     output_path = output_dir / "daily_dataset.csv"
 
-    # Load previously calculated GARCH predictions
-    saved_garch = None
-
-    if use_saved_garch and output_path.exists():
-        saved_data = pd.read_csv(output_path)
-        saved_garch = saved_data[
-            ["date", "ticker", "garch_pred_rv_5d"]
-        ].copy()
-
-        saved_garch["date"] = pd.to_datetime(saved_garch["date"])
+    # Return saved dataset if available
+    if use_saved and output_path.exists():
+        print("Loading saved daily dataset...")
+        return pd.read_csv(
+            output_path,
+            parse_dates=["date"]
+        )
 
     for ticker, df in data.items():
 
@@ -260,32 +257,7 @@ def create_daily_dataset(data, save_data=False, use_saved_garch=True):
     daily = pd.concat(daily_dfs, ignore_index=True)
 
     # Add GARCH predictions
-    if saved_garch is not None:
-
-        daily = daily.merge(
-            saved_garch,
-            on=["date", "ticker"],
-            how="left"
-        )
-
-        # Calculate GARCH only for missing predictions
-        if daily["garch_pred_rv_5d"].isna().any():
-
-            print("Calculating missing GARCH predictions...")
-
-            daily = daily.drop(
-                columns=["garch_pred_rv_5d"]
-            )
-
-            daily = add_garch_predictions(daily)
-
-        else:
-            print("Using saved GARCH predictions. Skipping GARCH calculation.")
-
-    else:
-        print("No saved GARCH predictions found. Calculating GARCH...")
-
-        daily = add_garch_predictions(daily)
+    daily = add_garch_predictions(daily)
 
     # Clean data
     daily = daily.replace([np.inf, -np.inf], np.nan)
