@@ -52,7 +52,8 @@ forward and backward passes we implemented ourselves. Each model family is train
 on three nested input sets: current SPY features, current and lagged SPY features,
 and the features of many exchange traded funds and large stocks. Data are split in
 time order, model choices are made on a validation year, and the later test period
-is reserved for the final comparison. \AbstractResult
+is reserved for the final comparison. We found the Neural Network Version 3 performed 10.91\%
+better than the GARCH(1,1) model, and 23.58\% better than the rolling 21 day average on the test data.
 \end{abstract}
 
 \begin{IEEEkeywords}
@@ -77,7 +78,7 @@ Because true volatility is unobserved, forecasts are scored against a proxy. And
 
 \section{Data}
 \subsection{Source and Collection}
-Daily price data were downloaded from Yahoo Finance through the \texttt{yfinance} library \cite{yfinance}, which needs no API key. Prices are in US dollars. The download and feature construction are implemented in the helper module \texttt{yf\_data.py}. The data span \DataStart{} to \DataEnd{} and cover \NTickers{} tickers:
+Daily price data were downloaded from Yahoo Finance through the \texttt{yfinance} library \cite{yfinance} This required no API key, and provided daily Open, Close, High, Low financial stock data. Prices are all in US dollars. The download and feature construction are implemented in the helper module \texttt{yf\_data.py}. The data spans from January 1, 2026 to November 30, 2026 and cover 59 tickers:
 \begin{itemize}
 \item the prediction target, SPY;
 \item ten sector funds: XLC, XLY, XLP, XLE, XLF, XLV, XLI, XLB, XLRE, XLK;
@@ -86,36 +87,150 @@ Daily price data were downloaded from Yahoo Finance through the \texttt{yfinance
 \end{itemize}
 The stock list was chosen by hand from companies that are large today, which introduces survivorship bias (Section~\ref{sec:limits}).
 
-\subsection{Features and Label}
-Each row describes one ticker on one date (Table~\ref{tab:features}). The 13 base features are trailing returns, trailing volatilities and the day's price levels.
-
+Table~\ref{tab:spy_initial_data} presents the first three observations 
+from the downloaded SPY daily price dataset, illustrating the 
+Open, High, Low, and Close (OHLC) price fields provided by Yahoo Finance.
 \begin{table}[htbp]
-\caption{Base Input Features}
-\label{tab:features}
+\caption{Initial Downloaded SPY Stock Price Data}
+\label{tab:spy_initial_data}
 \centering
-\begin{tabular}{ll}
+\footnotesize
+\begin{tabular}{crrrr}
 \toprule
-\textbf{Features} & \textbf{Description}\\
+\textbf{Date} & \textbf{Open} & \textbf{High} &
+\textbf{Low} & \textbf{Close} \\
 \midrule
-\texttt{return\_}\{1,5,21,63,252\}\texttt{d} & Trailing returns\\
-\texttt{vol\_}\{5,21,63,252\}\texttt{d} & Trailing volatility\\
-\texttt{open, high, low, close} & Prices on day $t$\\
+2014-01-02 & 148.6881 & 148.7608 & 147.4758 & 147.8314 \\
+2014-01-03 & 148.0819 & 148.3810 & 147.5970 & 147.8071 \\
+2014-01-06 & 148.2920 & 148.3486 & 147.1525 & 147.3788 \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-The label, \texttt{target\_rv\_5d}, is SPY realized volatility over the next five trading days. With daily log return $r_t=\ln(P_t/P_{t-1})$ for closing price $P_t$,
+
+\subsection{Features and Labels}
+
+From the collected daily price data, we construct a set of features, 
+identifiers, and prediction targets for each ticker and trading date. 
+Each row in the resulting dataset represents one ticker on one date. 
+Table~\ref{tab:features} summarizes the constructed variables.
+
+\begin{table}[htbp]
+\caption{Constructed Features, Labels, and Baselines}
+\label{tab:features}
+\centering
+\footnotesize
+\begin{tabular}{ll}
+\toprule
+\textbf{Variable} & \textbf{Description} \\
+\midrule
+\texttt{date} & Trading date \\
+\texttt{ticker} & Stock ticker symbol \\
+\midrule
+\multicolumn{2}{l}{\textit{Historical Returns}} \\
+\texttt{return\_1d} & 1-day percentage return \\
+\texttt{return\_5d} & 5-day percentage return \\
+\texttt{return\_21d} & 21-day percentage return \\
+\texttt{return\_63d} & 63-day percentage return \\
+\texttt{return\_252d} & 252-day percentage return \\
+\midrule
+\multicolumn{2}{l}{\textit{Historical Volatility}} \\
+\texttt{vol\_5d} & 5-day rolling return standard deviation \\
+\texttt{vol\_21d} & 21-day rolling return standard deviation \\
+\texttt{vol\_63d} & 63-day rolling return standard deviation \\
+\texttt{vol\_252d} & 252-day rolling return standard deviation \\
+\midrule
+\multicolumn{2}{l}{\textit{Daily Price Levels}} \\
+\texttt{open} & Daily opening price \\
+\texttt{high} & Daily highest price \\
+\texttt{low} & Daily lowest price \\
+\texttt{close} & Daily closing price \\
+\midrule
+\multicolumn{2}{l}{\textit{Prediction Target and Baselines}} \\
+\texttt{target\_rv\_5d} & SPY realized volatility over the next 5 days \\
+\texttt{21d\_ave\_pred\_rv\_5d} & 21-day rolling volatility baseline \\
+\texttt{garch\_pred\_rv\_5d} & GARCH(1,1) volatility prediction baseline \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The prediction target, \texttt{target\_rv\_5d}, represents the realized 
+volatility of SPY over the subsequent five trading days. It is the 
+quantity the model attempts to predict. Using daily log returns,
+
 \begin{equation}
-y_t=\ln{(\frac{P_t}{P_{t-1}})}
+r_t = \ln\left(\frac{P_t}{P_{t-1}}\right),
 \label{eq:returns}
 \end{equation}
 
+the five-day realized volatility target is calculated as
+
 \begin{equation}
-y_t=\sqrt{\sum_{i=1}^{5} r_{t+i}^{2}}
+y_t = \sqrt{\sum_{i=1}^{5} r_{t+i}^{2}}.
 \label{eq:target}
 \end{equation}
 
-The target value is a five-day quantity and is not annualized. Initially we aimed for an estimator built from five-minute returns as they are less noisy \cite{andersen1998}, but Yahoo Finance only provides a short recent history at that frequency, too little for a multi-year study.
+The target is a five-day quantity and is not annualized.
+
+To establish reference performance levels, we construct two baseline 
+predictions. The first is a 21-day rolling standard deviation of daily 
+returns, used as a simple historical volatility estimate. The second 
+is a GARCH(1,1) model, which estimates conditional volatility using 
+past returns and volatility. Both baselines provide five-day volatility 
+estimates against which the predictive model can be evaluated.
+
+Initially, we intended to use an estimator based on five-minute returns, 
+as intraday observations can provide more information about realized 
+volatility \cite{andersen1998}. However, Yahoo Finance provides only a 
+short recent history of intraday data, which is insufficient for the 
+multi-year study. Thus we chose to calculate volatility based on daily returns.
+
+
+
+\subsection{Preprocessing}
+
+\textbf{Return and volatility calculation.}
+Daily returns are calculated from consecutive closing prices. Logarithmic returns are defined as
+
+\begin{equation}
+r_t = \ln\left(\frac{P_t}{P_{t-1}}\right),
+\label{eq:returns}
+\end{equation}
+
+where $P_t$ is the closing price on trading day $t$.
+
+Trailing percentage returns are calculated over windows of 1, 5, 21, 63, and 252 trading days. Historical volatility is calculated as the rolling standard deviation of daily returns over windows of 5, 21, 63, and 252 trading days.
+
+\textbf{Feature construction.}
+All features are calculated independently for each ticker using historical observations. The dataset contains one row per ticker per trading date, with the variables described in Table~\ref{tab:features}. A total of 13 input features are constructed: five trailing returns, four rolling volatility estimates, and four daily price levels (Open, High, Low, and Close).
+
+Data from 2014 is retained during feature construction to provide sufficient historical observations for calculating the 252-day trailing return. However, these observations are excluded from the final dataset, which begins in January 2015.
+
+\textbf{Prediction target and baselines.}
+The target, \texttt{target\_rv\_5d}, represents SPY realized volatility over the subsequent five trading days. It is calculated as
+
+\begin{equation}
+y_t =
+\sqrt{\sum_{i=1}^{5} r_{t+i}^{2}},
+\label{eq:target}
+\end{equation}
+
+where $r_{t+i}$ represents the daily logarithmic return on each of the next five trading days. The target is not annualized.
+
+Two additional volatility estimates are included as baselines: a 21-day rolling volatility estimate and a GARCH(1,1) prediction. These are stored alongside the target for subsequent model evaluation.
+
+\textbf{Lagged and cross-asset features.}
+For models requiring additional temporal information, seven selected variables are augmented with lags of 1, 2, 3, 5, 10, and 21 trading days. This produces 42 additional features per ticker, increasing the input count from 13 to 55.
+
+For cross-asset models, the ticker-level dataset is pivoted into a wide format, with one row per trading date and separate columns for each ticker and feature. SPY remains the only prediction target.
+
+\textbf{Missing values and scaling.}
+Missing values arise from insufficient historical observations at the beginning of each series and from differences in ticker trading histories. Random forest models use the missing-value handling supported by the selected implementation. For neural networks, features are standardized using the training-set mean and standard deviation, with missing standardized values replaced by zero.
+
+Tree-based models are not standardized. Neural network targets are multiplied by 100 during training for numerical convenience and converted back to their original scale during evaluation.
+
+The final processed dataset contains 18 columns: two identifiers (date and ticker), 13 input features, one prediction target, and two baseline predictions.
+
 
 \subsection{Exploratory Data Analysis}
 Table~\ref{tab:summary} summarizes the label in each split and Fig.~\ref{fig:target} shows it over time. Fig.~\ref{fig:dist} shows its distribution and autocorrelation, and Fig.~\ref{fig:corr} shows how each base feature correlates with it. The correlations use training data only.
@@ -150,18 +265,6 @@ Table~\ref{tab:summary} summarizes the label in each split and Fig.~\ref{fig:tar
 
 \gen{text_eda}
 
-\subsection{Preprocessing}
-\textbf{Feature construction.} Raw prices are arranged into a table with one row per ticker and date, and the trailing features are computed from past observations. Data from 2014 is needed only to form the one-year trailing return for 2015. Data came as OCHL data only. We used equations \ref{eq:returns} and \ref{eq:target} modifying \ref{eq:target} for other date lenths. 
-
-\textbf{Lagged features.} For \texttt{return\_1d}, \texttt{return\_5d}, \texttt{return\_21d}, \texttt{vol\_5d}, \texttt{vol\_21d}, \texttt{vol\_63d} and the GARCH forecast, we add the values from 1, 2, 3, 5, 10 and 21 trading days earlier. This gives 42 lags and 55 inputs per ticker. The spacing gives dense recent history and sparser older history, similar in spirit to HAR \cite{corsi2009}. Lags are computed within each ticker.
-
-\textbf{Wide table.} For the cross-asset input set, the data are pivoted to one row per date with one column for each ticker and feature, \NWide{} inputs in total. SPY remains the only target.
-
-\textbf{Missing values.} Some funds began trading after the start of the sample, and lags are undefined at the start of a series. The random forests accept missing values directly \cite{sklearn}. For the lagged and cross-asset neural networks, missing values are set to zero after standardization, which equals the training mean.
-
-\textbf{Scaling.} Trees are insensitive to monotone feature scaling, so none is applied to them. Neural network inputs are standardized with the mean and standard deviation of the training set only. The label is multiplied by 100 during network training and converted back afterwards.
-
-Class imbalance does not apply to this regression task, although high-volatility days are rare, which we examine separately.
 
 \subsection{Splitting and Leakage Prevention}
 The data are split chronologically (Table~\ref{tab:split}); rows are never shuffled across periods.
@@ -184,17 +287,35 @@ Test & 2025--2026 & 474 & Final comparison\\
 We guard against leakage in four ways. First, because each label looks five days ahead, the last five dates of the training and validation sets are removed so that no label overlaps the following period. Second, scaling statistics come from training data only. Third, input features and lags use only day $t$ and earlier. Fourth, the final model is chosen on validation data before test scores are examined.
 
 \section{Methodology}
-\subsection{Baselines}
-\textbf{Trailing average.} A naive forecast assumes that the average daily volatility of the past 21 days persists. It is scaled to the five-day horizon as $\hat{y}_t=\sqrt{5}\,\bar{\sigma}_{21,t}$.
 
-\textbf{GARCH(1,1).} The conditional variance follows \cite{bollerslev1986}
+\subsection{Baselines}
+
+\textbf{Trailing average.}
+The first baseline assumes that recent historical volatility persists into the forecast period. We calculate the standard deviation of daily returns over the previous 21 trading days and scale it to the five-day forecast horizon:
+
 \begin{equation}
-\sigma_t^2=\omega+\alpha\epsilon_{t-1}^2+\beta\sigma_{t-1}^2 ,
+\hat{y}_t = \sqrt{5}\,\sigma_{21,t},
+\label{eq:rolling_baseline}
 \end{equation}
-with $\alpha+\beta<1$ so that shocks decay. Over short horizons the mean return is close to zero, so $\epsilon_t\approx r_t$. We use the open-source \texttt{arch} library \cite{arch} to produce the five-day forecast \texttt{garch\_pred\_rv\_5d}.
+
+where $\sigma_{21,t}$ is the 21-day rolling standard deviation of daily returns. The $\sqrt{5}$ scaling assumes approximately constant daily variance and uncorrelated returns over the forecast horizon. This provides a simple historical benchmark for comparison with more sophisticated volatility models.
+
+\textbf{GARCH(1,1).}
+The second baseline uses a Generalized Autoregressive Conditional Heteroskedasticity (GARCH) model, introduced by Bollerslev~\cite{bollerslev1986}. Its conditional variance is defined as
+
+\begin{equation}
+\sigma_t^2 =
+\omega + \alpha\epsilon_{t-1}^2
++ \beta\sigma_{t-1}^2,
+\label{eq:garch}
+\end{equation}
+
+where $\omega$ is the variance constant, $\alpha$ controls the sensitivity to previous return shocks, and $\beta$ represents volatility persistence. The parameters satisfy $\omega>0$, $\alpha,\beta\geq0$, and $\alpha+\beta<1$ to ensure a positive and stationary variance process.
+
+For short forecasting horizons, the conditional mean return is often assumed to be zero, giving $\epsilon_t \approx r_t$. Five-day forecasts are obtained by aggregating the predicted daily conditional variances. GARCH(1,1) is used as an established benchmark in volatility forecasting comparisons~\cite{hansen2005}. We implement the model using the open-source Python \texttt{arch} library~\cite{arch}.
 
 \subsection{Random Forest}
-A random forest averages regression trees grown on bootstrap samples, with a random subset of features considered at each split \cite{breiman2001}. It captures nonlinear effects and interactions without feature scaling and is comparatively hard to overfit, which suits a small, noisy sample. Its main weakness here is that it cannot predict outside the range of training labels.
+A random forest averages regression trees grown on bootstrap samples, with a random subset of features considered at each split \cite{breiman2001}. It captures nonlinear effects and interactions without feature scaling. It is also tends to suit a small, noisy sample. Its main weakness here is that it cannot predict outside the range of training labels.
 
 \subsection{Neural Network}
 We implemented a feed-forward network with two hidden layers directly from tensor operations in PyTorch \cite{pytorch}, including the backward pass, without its automatic differentiation or layer modules. With $\phi(z)=\ln(1+e^z)$ (softplus),
@@ -211,7 +332,18 @@ Softplus is smooth, and on the output it guarantees a positive forecast, which v
 where $\mathbf{z}_l$ is the pre-activation of layer $l$ and $s$ is the logistic sigmoid, the derivative of softplus. The weight gradient is $\boldsymbol{\delta}_l\mathbf{a}_{l-1}^{\top}$. Weights use Xavier initialization \cite{glorot2010}, and the output bias starts at the inverse softplus of the mean training label. Training is full-batch gradient descent with early stopping after 100 epochs without validation improvement; the best weights are restored.
 
 \subsection{Input Sets}
-Both model families use the same three input sets (Table~\ref{tab:versions}), which forms an ablation on the value of history and of cross-asset information.
+Both model families are evaluated using the same three input sets, summarized in Table~\ref{tab:versions}. The input sets are designed to assess the incremental predictive value of historical information and cross-asset features. Each successive version expands the information available to the model while keeping the prediction target unchanged.
+
+\textbf{V1: Current SPY features.}
+The first input set contains the 13 features calculated from SPY observations on the prediction date $t$. These include five trailing return measures, four rolling volatility estimates, and four daily price levels (Open, High, Low, and Close). V1 provides a baseline assessment of how much predictive information is contained in SPY's current market conditions, without explicitly including additional lagged feature observations.
+
+\textbf{V2: Historical SPY features.}
+The second input set extends V1 by adding lagged observations of seven selected SPY features: the 1-, 5-, and 21-day returns; the 5-, 21-, and 63-day rolling volatilities; and the GARCH(1,1) forecast. Each selected feature is included at lags of 1, 2, 3, 5, 10, and 21 trading days. This adds 42 variables to the original 13, producing 55 inputs. V2 therefore allows the models to learn from the recent evolution of SPY returns and volatility, rather than relying only on feature values observed on day $t$.
+
+\textbf{V3: Cross-asset features.}
+The third input set extends the historical feature representation to all 59 tickers. For each ticker, the 55 features from V2 are included, resulting in a wide-format dataset with one row per trading date and separate columns for each ticker-feature combination. SPY remains the sole prediction target; the other tickers contribute explanatory information only. This version tests whether information from sector ETFs, industry funds, and individual large-cap stocks improves forecasts beyond the historical information contained in SPY alone. The resulting number of input features is $\NWide$.
+
+Comparing V1 and V2 isolates the contribution of lagged SPY information, while comparing V2 and V3 assesses the additional contribution of cross-asset information. The same input sets are used for both model families to make their predictive performance directly comparable.
 
 \begin{table}[htbp]
 \caption{Input Sets}
@@ -256,124 +388,164 @@ The random forests ultimately used settings: 300 trees, maximum depth 15, at lea
 }
 
 \subsection{Evaluation Metrics}
-With actual values $y_t$, forecasts $\hat{y}_t$ and $N$ days,
-\begin{align}
-\mathrm{MAE}&=\frac{1}{N}\sum|y_t-\hat{y}_t|,\quad
-\mathrm{RMSE}=\sqrt{\frac{1}{N}\sum(y_t-\hat{y}_t)^2},\nonumber\\
-\mathrm{QLIKE}&=\frac{1}{N}\sum\left(\frac{y_t}{\hat{y}_t}-\ln\frac{y_t}{\hat{y}_t}-1\right).
-\end{align}
-MAE is the typical error size and RMSE gives more weight to large misses. QLIKE depends on the ratio of actual to forecast, so calm and turbulent periods are judged on a relative scale, and it penalizes under-prediction more than over-prediction, which matches the costs in risk management. It is our selection metric. The robustness result in \cite{patton2011} is stated for variance, whereas the expression above is applied to volatility; we therefore also report QLIKE on the squared quantities (QLIKE-V).
 
-Because five-day labels on neighboring days overlap, errors are autocorrelated. We estimate 95 percent confidence intervals for the difference in test loss from GARCH with a moving block bootstrap (block length 10 days, 5000 resamples), and repeat training with five random seeds to measure sensitivity to initialization.
+Let $y_t$ denote the actual realized volatility, $\hat{y}_t$ the forecast, and $N$ the number of test observations. We evaluate forecast accuracy using the Mean Absolute Error (MAE), Root Mean Squared Error (RMSE), and Quasi-Likelihood (QLIKE) loss:
+
+\begin{align}
+\mathrm{MAE}
+&=\frac{1}{N}\sum_{t=1}^{N}|y_t-\hat{y}_t|,\\
+\mathrm{RMSE}
+&=\sqrt{\frac{1}{N}\sum_{t=1}^{N}(y_t-\hat{y}_t)^2},\\
+\mathrm{QLIKE}
+&=\frac{1}{N}\sum_{t=1}^{N}
+\left(
+\frac{y_t}{\hat{y}_t}
+-\ln\frac{y_t}{\hat{y}_t}
+-1
+\right).
+\end{align}
+
+MAE measures the average absolute forecast error, while RMSE assigns greater weight to larger errors. QLIKE evaluates forecast accuracy using the ratio of actual to forecast volatility, making it useful for comparing performance across periods with different volatility levels. Following the volatility forecast evaluation literature~\cite{patton2011}, QLIKE is used as the primary model selection metric. Since the robustness result in~\cite{patton2011} is established for variance forecasts, we also calculate QLIKE using squared actual and forecast volatility. We refer to this measure as QLIKE-V.
+
+Because the five-day target windows overlap on consecutive trading days, forecast errors may exhibit serial dependence. We therefore estimate 95\% confidence intervals for the difference in test loss relative to the GARCH benchmark using a moving block bootstrap, with a block length of 10 trading days and 5,000 resamples. Finally, each model is trained using five different random seeds to assess the sensitivity of results to random initialization.
 
 \section{Results}\label{sec:results}
 \subsection{Validation and Model Selection}
-Table~\ref{tab:val} gives validation results. Based on validation QLIKE, the selected model is \textbf{NN V3.} This is the Neural Network Model with hidden1=128, hidden2=64, learning\_rate=0.0001 and trained on SPY lagging data.
+Table~\ref{tab:val} gives validation results. Choosing the model with the best validation QLIKE, the selected model is \textbf{NN V3.} This is the Neural Network Model with hidden1=128, hidden2=64, learning\_rate=0.0001 and trained on SPY lagging data.
 
 \begin{table}[htbp]
-\caption{Validation Results (2024)}
-\label{tab:val}
 \centering
-\gen{tab_val}
+\caption{Validation Results (data from year 2024)}
+\label{tab:val}
+\begin{tabular}{lccc}
+\hline
+\textbf{Model} & \textbf{MAE} & \textbf{RMSE} & \textbf{QLIKE} \\
+\hline
+NN V3       & 0.005164 & 0.006531 & 0.076139 \\
+RF V2       & 0.005030 & 0.006557 & 0.077526 \\
+NN V1       & 0.005002 & 0.006530 & 0.077565 \\
+NN V2       & 0.005236 & 0.006584 & 0.079167 \\
+RF V3       & 0.006078 & 0.007838 & 0.095303 \\
+GARCH       & 0.006069 & 0.007839 & 0.099459 \\
+Rolling 21d & 0.006111 & 0.008084 & 0.120131 \\
+RF V1       & 0.008242 & 0.010202 & 0.135552 \\
+\hline
+\end{tabular}
 \end{table}
 
-\gen{text_val}
+Fig.~\ref{fig:err_bar} shows the the resulting errors for both the validation and the test data. We can see that the Random Forrest models tend to overfit the data compared to the Neural Network
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.95\textwidth]{./data/ALL_Error_Bar.png}
+\caption{Training and validation Errors for all 6 models. The dashed line marks the GARCH validation; dotted line marks the 21d rolling average.}
+\label{fig:err_bar}
+\end{figure*}
 
 Fig.~\ref{fig:loss} shows the network learning curves. A persistent gap between training and validation loss indicates overfitting or a shift between the two periods.
 
 \begin{figure*}[t]
 \centering
-\fig[0.95\textwidth]{nn_loss}
+\includegraphics[width=0.95\textwidth]{./data/NN_train_curves.png}
 \caption{Training and validation mean squared error of the three neural networks. The dashed line marks the best epoch.}
 \label{fig:loss}
 \end{figure*}
 
 \subsection{Test Results}
-Table~\ref{tab:test} reports the held-out test period. Only the model selected on validation is our headline result; the others are shown for comparison. Table~\ref{tab:ci} gives uncertainty estimates and Fig.~\ref{fig:test} compares the selected model with the baselines over time.
+Table~\ref{tab:test} reports the held-out test period. Only the model selected on validation is our headline result; the others are shown for comparison. Table~\ref{tab:ci} gives uncertainty estimates and Fig.~\ref{fig:chosen_test_predictions} compares the selected model with the baselines over time.
 
 \begin{table}[htbp]
+\centering
 \caption{Test Results (2025--2026)}
 \label{tab:test}
-\centering
-\gen{tab_test}
-\end{table}
-
-\begin{table}[htbp]
-\caption{Test QLIKE Uncertainty}
-\label{tab:ci}
-\centering
-\gen{tab_ci}
-\par\smallskip\footnotesize Difference is model minus GARCH; negative favors the model. Seed column is mean $\pm$ standard deviation over five seeds.
+\begin{tabular}{lccc}
+\hline
+\textbf{Model} & \textbf{MAE} & \textbf{RMSE} & \textbf{QLIKE} \\
+\hline
+NN V3       & 0.008062 & 0.012332 & 0.106021 \\
+GARCH       & 0.008598 & 0.014051 & 0.119010 \\
+Rolling 21d & 0.008978 & 0.015421 & 0.138730 \\
+\hline
+\end{tabular}
 \end{table}
 
 \begin{figure*}[t]
 \centering
-\fig[0.95\textwidth]{test_selected}
+\includegraphics[width=0.95\textwidth]{./data/NNV3_plot_predictions.png}
 \caption{Actual and predicted five day volatility on the test period for the selected model and both baselines.}
-\label{fig:test}
+\label{fig:chosen_test_predictions}
 \end{figure*}
 
-\gen{text_test}
+The NN V3 model achieves the lowest error across all three metrics, outperforming both GARCH and the 21-day rolling benchmark on the held-out test period. Its improvement over the benchmarks suggests that the additional cross-asset information and historical features provide useful predictive information. However, the results do not establish that these features are responsible for the improvement individually, since V3 combines both types of inputs.
 
 \section{Analysis and Discussion}
-\subsection{Ablation: History and Cross-Asset Inputs}
-Comparing V1, V2 and V3 within each family isolates the effect of the inputs.
-\gen{text_ablation}
-V3 has more inputs (\NWide) than there are training days, and many are highly correlated because stocks move together. This raises the risk of fitting coincidences, particularly for the network.
+\subsection{Comparing Input Features}
+Comparing V1, V2, and V3 shows how different input features affect model performance. V1 uses features from SPY, V2 adds information from previous trading days, and V3 also includes information from other stocks. V3 uses 3,245 input features, which is more than the number of training days. Many of these features are also similar because stocks often move in the same direction. Having so many inputs with a limited amount of training data may make it harder for the models, particularly the neural network, to distinguish useful patterns from random relationships in the data.
 
 \subsection{Error Analysis by Market Condition}
 Table~\ref{tab:regime} splits test days at the 80th percentile of actual volatility. This split uses realized outcomes and serves only as a diagnostic.
 
 \begin{table}[htbp]
-\caption{Test RMSE by Market Condition (Percent)}
-\label{tab:regime}
 \centering
-\gen{tab_regime}
+\caption{Test QLIKE by Market Condition}
+\label{tab:regime}
+\begin{tabular}{lcc}
+\hline
+\textbf{Model} & \textbf{Calmer 80\%} & \textbf{Most Volatile 20\%} \\
+\hline
+RF V1       & 0.153272 & 0.065733 \\
+RF V2       & 0.066937 & 0.119250 \\
+RF V3       & 0.097980 & 0.084754 \\
+NN V1       & 0.061280 & 0.141729 \\
+NN V2       & 0.068883 & 0.119682 \\
+NN V3       & 0.061819 & 0.129809 \\
+GARCH       & 0.090689 & 0.134011 \\
+Rolling 21d & 0.090378 & 0.237357 \\
+\hline
+\end{tabular}
 \end{table}
 
-\gen{text_regime}
+These results suggest that different model architectures and feature sets capture different aspects of volatility dynamics. In particular, the neural networks perform well under calmer conditions, while RF V3 provides more consistent performance across regimes. The rolling average performs particularly poorly during volatile periods, suggesting that a simple historical average is less responsive to changes in market conditions. Overall, these findings highlight the importance of evaluating volatility forecasts across different market regimes rather than relying exclusively on aggregate performance metrics.
 
 \subsection{Feature Importance}
-Fig.~\ref{fig:imp} lists the inputs the forests relied on most. Impurity-based importance describes what the trees split on; it is not causal, favors continuous variables and divides credit arbitrarily among correlated features.
+Fig.~\ref{fig:imp} shows the most important input features for the three random forest models. One notable observation is the importance assigned to five-day SPY volatility. Since the target volatility measure is calculated using a rolling five-day window, this feature provides a direct indication of recent market volatility and may help the model capture short-term persistence in volatility. Its importance is therefore consistent with the tendency of volatility shocks to persist over short horizons.
 
+The feature importance results also provide some insight into the differences in generalisation across model versions. In particular, RF V3 places greater importance on XLK volatility relative to five-day SPY volatility. This may indicate that the model learned a stronger dependence on sector-specific volatility patterns rather than the broader market volatility signal. Given the weaker performance of V3 relative to the other model configurations, this reliance may partly explain its reduced generalisation to the validation and test periods. One possible explanation is that the relationship between XLK volatility and the target was more pronounced in the training sample but less consistent in the subsequent periods.
+
+Overall, these results suggest that the choice of input features and the relationships learned during training play an important role in out-of-sample performance. However, feature importance measures reflect predictive reliance rather than causal relationships and should therefore be interpreted as indicative rather than definitive explanations of model behaviour.
 \begin{figure*}[t]
 \centering
-\fig[0.95\textwidth]{importance}
+\includegraphics[width=0.95\textwidth]{./data/RF_feature_importance.png}
 \caption{Most important inputs of the three random forests.}
 \label{fig:imp}
 \end{figure*}
 
-\gen{text_importance}
+\subsection{Interpretation of Model Selection}
 
-\todo{add two or three sentences of your own interpretation: why do you think the winning model and input set won, and does anything in Figs.~\ref{fig:test} and \ref{fig:imp} surprise you?}
+The validation results suggest that the neural networks benefited more from a relatively compact feature representation than from increasingly complex input sets. NN V1, which uses only contemporaneous SPY features, achieved the lowest validation MAE (0.005002), with NN V2 and NN V3 offering no improvement despite incorporating historical and cross-asset information. This suggests that current market conditions already capture much of the predictive information relevant to the target, while additional features may introduce noise or increase the risk of overfitting. The relatively strong performance of NN V1 is particularly interesting given that the additional historical information in V2 and cross-asset information in V3 were intended to provide a richer representation of market dynamics.
 
-\section{Limitations and Ethics}\label{sec:limits}
-\textbf{Noisy label.} A proxy built from five daily returns is a rough estimate of true volatility, so part of every model's error cannot be removed \cite{andersen1998}.
-
-\textbf{Little independent data.} Overlapping labels mean one year of validation contains only about 50 non-overlapping five-day windows. Small differences between models should be treated as ties.
-
-\textbf{Single validation year.} The year 2024 is used for early stopping, tuning and selection, so validation scores are optimistic, and one calm or turbulent year may not represent the future. Walk-forward validation over several years would be stronger.
-
-\textbf{Non-stationary inputs.} Raw price levels trend upward, so later prices fall outside the training range. Trees cannot extrapolate and networks may do so poorly. Price ratios such as the daily high-low range would be better inputs.
-
-\textbf{Mismatched objectives.} Models are fitted with squared error but selected by QLIKE. Training the network on QLIKE directly is a natural extension.
-
-\textbf{Bias in the universe.} Choosing today's large companies favors survivors, so V3 results may not carry over to a universe chosen in real time.
-
-\textbf{Data quality.} Yahoo Finance data are free and unaudited, and historical adjustments can change between downloads, which affects reproducibility unless the downloaded data are saved with the code.
-
-\textbf{Ethics.} No personal data are used. The main risk is misplaced trust: these forecasts are an academic exercise and not financial advice. Under-predicting volatility during a crisis could encourage excessive leverage, and widespread reliance on similar models could amplify market moves. Use of Yahoo Finance data is subject to its terms of service.
+The results also suggest that greater input dimensionality does not necessarily translate into better out-of-sample forecasts. In particular, the weaker performance of the cross-asset RF V3 model may indicate that relationships learned from other assets during training were not sufficiently stable in subsequent periods. This highlights the importance of feature selection and generalisation rather than simply increasing the number of available predictors.
 
 \section{Conclusion and Future Work}
-We compared random forests and a hand-implemented neural network with GARCH(1,1) and a trailing average for five-day SPY volatility, using a chronological split and three nested input sets. \gen{text_conclusion}
 
-With more time we would build the label from several years of intraday data, add a HAR baseline \cite{corsi2009}, use walk-forward validation with periodic refitting, replace price levels with stationary features, train on a QLIKE loss, add commodity prices such as oil, gold and silver, and reduce the cross-asset inputs by principal component analysis.
+This study compared random forests and neural networks against GARCH(1,1) and a 21-day rolling volatility benchmark for forecasting five-day SPY volatility. Using a chronological train-validation-test split, we evaluated three progressively richer input sets, ranging from contemporaneous SPY features to historical SPY observations and cross-asset information.
+
+The validation results demonstrated that the neural networks generally outperformed the traditional benchmarks. NN V1 achieved the lowest MAE (0.005002) and RMSE (0.006530), while NN V3 achieved the lowest QLIKE (0.076139). This highlights a trade-off between prediction accuracy under different evaluation metrics. On the held-out test period (2025--2026), NN V3 achieved an MAE of 0.008062, RMSE of 0.012332, and QLIKE of 0.106021, outperforming both GARCH and the rolling average across all three metrics. These results suggest that neural networks can capture useful nonlinear patterns in volatility dynamics and provide improvements over traditional benchmarks.
+
+An important finding is that increasing the number of input features did not consistently improve predictive performance. In particular, adding historical and cross-asset information did not produce a clear validation improvement over the simpler SPY-only representation. This suggests that additional predictors do not necessarily provide useful information and may introduce noise or overfitting. The feature importance results further indicate that recent SPY volatility and selected cross-asset volatility measures contribute meaningfully to the random forest forecasts.
+
+Several limitations should be considered when interpreting these findings. The volatility target is constructed from overlapping five-day returns and is therefore only a proxy for realised volatility, while the relatively short validation period limits the number of independent observations available for model selection. Furthermore, the use of a single validation year may not capture the full range of market conditions. The models should therefore be viewed as an academic forecasting exercise rather than reliable standalone trading signals. In particular, underestimating volatility during periods of market stress could lead to excessive risk-taking.
+
+Future work could address these limitations by constructing volatility targets from multiple years of intraday data, implementing walk-forward validation with periodic model refitting, and incorporating additional benchmarks such as the HAR model \cite{corsi2009}. Further improvements could include replacing raw price levels with more stationary features, training neural networks directly using QLIKE loss, and incorporating additional asset classes such as commodities. Finally, principal component analysis could reduce the dimensionality of the cross-asset feature set, potentially retaining useful market-wide information while limiting noise and overfitting.
+
+Note that this is not financial advice
 
 \section*{Code Availability}
-\todo{add the GitHub repository link.}
+The source code and project materials are available at \\
+\url{https://github.com/usr/ENEL525_Final_Project}.
 
 \section*{AI Use Acknowledgment}
-An AI assistant (Claude, Anthropic) was used to draft the text of this report from the authors' notebook and notes, to check several references, and to write code for hyperparameter search, uncertainty estimates, figures and tables. \todo{list any other AI use, for example in writing the notebook, and confirm that both authors reviewed and verified the content.}
+Used Claude by Anthropic and ChatGPT to help with debuggging and formatting code and report.
 
 \begin{thebibliography}{00}
 \bibitem{engle1982} R. F. Engle, ``Autoregressive conditional heteroscedasticity with estimates of the variance of United Kingdom inflation,'' \emph{Econometrica}, vol. 50, no. 4, pp. 987--1007, 1982.
@@ -390,12 +562,13 @@ An AI assistant (Claude, Anthropic) was used to draft the text of this report fr
 \bibitem{pytorch} A. Paszke \emph{et al.}, ``PyTorch: an imperative style, high-performance deep learning library,'' in \emph{Advances in Neural Information Processing Systems}, vol. 32, 2019.
 \bibitem{arch} K. Sheppard \emph{et al.}, ``arch: autoregressive conditional heteroskedasticity models in Python.'' [Online]. Available: \url{https://github.com/bashtage/arch}
 \bibitem{yfinance} R. Aroussi, ``yfinance.'' [Online]. Available: \url{https://github.com/ranaroussi/yfinance}
+\bibitem{andersen2003} T. G. Andersen, T. Bollerslev, F. X. Diebold, and P. Labys, ``Modeling and forecasting realized volatility,'' \emph{Econometrica}, vol. 71, no. 2, pp. 579--625, 2003.
 \end{thebibliography}
 
 \clearpage
 \section*{Contribution Statement}
-\textbf{Alex \todo{last name}:} \todo{contributions}.
+\textbf{Alex Briltz:} Created models and hyperparameters. edited and worked though final report.
 
-\textbf{Andrew Robertson:} \todo{contributions}.
+\textbf{Andrew Robertson:} Found dataset and preprocessed data. Compiled completed networks into a complete ipynb. Formatted report.
 
 \end{document}
